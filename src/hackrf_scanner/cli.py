@@ -1,66 +1,55 @@
 import argparse
-import math
 import sys
 import time
-import numpy as np
 
-from hackrf_scanner.sdr.analyzer import Analyzer
-from hackrf_scanner.detection.detector import detect
-from hackrf_scanner.sdr.sweep import sweep
+from hackrf_scanner.scanner import Scanner
 
 
 def main():
     ap = argparse.ArgumentParser()
+
     ap.add_argument("start_mhz", type=float)
     ap.add_argument("stop_mhz", type=float)
+
     ap.add_argument(
         "--threshold",
         type=float,
         default=10.0,
-        help="dB above noise floor to count as a station (default 10)",
     )
+
     ap.add_argument(
         "--interval",
         type=float,
         default=2.0,
-        help="pause between sweeps in seconds (default 2)",
     )
+
     ap.add_argument("--rf-gain", type=int, default=0, choices=[0, 14])
     ap.add_argument("--if-gain", type=int, default=24)
     ap.add_argument("--bb-gain", type=int, default=20)
+
     a = ap.parse_args()
 
-    start_hz, stop_hz = a.start_mhz * 1e6, a.stop_mhz * 1e6
-    analyzer = Analyzer(
-        10_000_000,
-        8192,
-        a.rf_gain,
-        a.if_gain,
-        a.bb_gain,
+    scanner = Scanner(
+        start_hz=a.start_mhz * 1e6,
+        stop_hz=a.stop_mhz * 1e6,
+        threshold_db=a.threshold,
+        rf_gain=a.rf_gain,
+        if_gain=a.if_gain,
+        bb_gain=a.bb_gain,
     )
 
-    analyzer.start()
+    scanner.start()
 
     try:
         while True:
-            t0 = time.time()
-
-            freqs, db = sweep(analyzer, start_hz, stop_hz)
-
-            stations, floor = detect(
-                freqs,
-                db,
-                start_hz,
-                stop_hz,
-                a.threshold,
-            )
+            spectrum = scanner.scan()
 
             show(
-                stations,
-                floor,
-                start_hz,
-                stop_hz,
-                time.time() - t0,
+                spectrum.stations,
+                spectrum.noise_floor,
+                a.start_mhz * 1e6,
+                a.stop_mhz * 1e6,
+                spectrum.sweep_time,
             )
 
             time.sleep(a.interval)
@@ -69,7 +58,7 @@ def main():
         pass
 
     finally:
-        analyzer.stop()
+        scanner.stop()
 
 
 def show(stations, floor, start_hz, stop_hz, sweep_time):
@@ -80,7 +69,9 @@ def show(stations, floor, start_hz, stop_hz, sweep_time):
     )
     out.append(f"{len(stations)} station(s) found      Ctrl+C to quit\n")
     out.append(f"{'MHz':>8}  {'dB above floor':>14}")
-    for ch, level in stations:
+    for station in stations:
+        ch = station.frequency
+        level = station.signal_db
         bar = "#" * int(min(level, 60))
         out.append(f"{ch/1e6:8.1f}  {level:14.1f}  {bar}")
     sys.stdout.write("\n".join(out) + "\n")
