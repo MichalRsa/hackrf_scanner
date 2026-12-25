@@ -1,6 +1,8 @@
 import math
 import numpy as np
 
+from hackrf_scanner.models import Station
+
 
 def detect(freqs, db, start_hz, stop_hz, threshold_db, grid_hz=100_000):
     """Find stations on the channel grid. Returns (stations, noise_floor)."""
@@ -22,5 +24,10 @@ def detect(freqs, db, start_hz, stop_hz, threshold_db, grid_hz=100_000):
         left = chan_db[i - 1] if i > 0 else -999
         right = chan_db[i + 1] if i < len(chans) - 1 else -999
         if chan_db[i] >= left and chan_db[i] >= right:  # local maximum only
-            stations.append((ch, level))
+            stations.append(
+                Station(
+                    frequency=float(ch),
+                    signal_db=float(level),
+                )
+            )
     return stations, floor

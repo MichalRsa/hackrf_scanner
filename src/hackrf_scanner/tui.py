@@ -18,9 +18,14 @@ class ScannerApp(App):
         ("space", "pause", "Pause/resume"),
         ("plus", "threshold(1)", "Threshold +1"),
         ("minus", "threshold(-1)", "Threshold -1"),
+        ("s", "stop_listening", "Stop audio"),
+        ("right_square_bracket", "volume(0.1)", "Volume +"),
+        ("left_square_bracket", "volume(-0.1)", "Volume -"),
     ]
 
-    def __init__(self, analyzer, start_hz, stop_hz, threshold=10.0, interval=2.0):
+    def __init__(
+        self, analyzer, start_hz, stop_hz, threshold=10.0, interval=2.0, listener=None
+    ):
         super().__init__()
         self.analyzer = analyzer
         self.start_hz = start_hz
@@ -30,6 +35,9 @@ class ScannerApp(App):
         self.paused = False
         self.last = None  # (freqs, db, sweep_time)
         self._stopping = threading.Event()
+        self._wake = threading.Event()
+        self.listener = listener
+        self.target = None  # station the user wants to hear, in Hz
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -44,16 +52,27 @@ class ScannerApp(App):
 
     def on_unmount(self):
         self._stopping.set()
+        self._wake.set()
 
     @work(thread=True)
     def scan(self):
+        # Only this thread touches the radio.
         worker = get_current_worker()
+        playing = None
         while not worker.is_cancelled and not self._stopping.is_set():
-            if self.paused:
-                self._stopping.wait(0.2)
-                continue
-            t0 = time.time()
+            self._wake.clear()
+            target = self.target
             try:
+                if target != playing:
+                    if target is None:
+                        self.listener.stop()
+                    else:
+                        self.listener.start(target)
+                    playing = target
+                if playing is not None or self.paused:
+                    self._wake.wait()
+                    continue
+                t0 = time.time()
                 freqs, db = sweep(self.analyzer, self.start_hz, self.stop_hz)
             except Exception as e:
                 if not self._stopping.is_set():
@@ -62,7 +81,7 @@ class ScannerApp(App):
             if self._stopping.is_set():
                 return
             self.call_from_thread(self.update_results, freqs, db, time.time() - t0)
-            self._stopping.wait(self.interval)
+            self._wake.wait(self.interval)
 
     def update_results(self, freqs, db, sweep_time):
         self.last = (freqs, db, sweep_time)
@@ -70,11 +89,11 @@ class ScannerApp(App):
 
     def show_error(self, message):
         self.query_one("#status", Static).update(
-            f"Sweep failed: {message}. Check the HackRF, then restart."
+            f"Radio error: {message}. Check the HackRF and audio, then restart."
         )
 
     def redraw(self):
-        if self.last is None:
+        if self.last is None or self.target is not None:
             return
         freqs, db, sweep_time = self.last
         stations, floor = detect(freqs, db, self.start_hz, self.stop_hz, self.threshold)
@@ -86,6 +105,7 @@ class ScannerApp(App):
                 f"{station.frequency / 1e6:.1f}",
                 f"{station.signal_db:.1f}",
                 "█" * int(min(station.signal_db, 60)),
+                key=str(station.frequency),
             )
         table.move_cursor(row=row)
         state = "  (paused)" if self.paused else ""
@@ -96,9 +116,30 @@ class ScannerApp(App):
 
     def action_pause(self):
         self.paused = not self.paused
+        self._wake.set()
         self.notify("Paused" if self.paused else "Resumed")
         self.redraw()
 
     def action_threshold(self, step: int):
         self.threshold += step
         self.redraw()
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected):
+        if self.listener is None:
+            return
+        self.target = float(event.row_key.value)
+        self._wake.set()
+        self.query_one("#status", Static).update(
+            f"Listening to {self.target / 1e6:.1f} MHz. Press s to resume scanning."
+        )
+
+    def action_stop_listening(self):
+        if self.target is not None:
+            self.target = None
+            self._wake.set()
+            self.query_one("#status", Static).update("Scanning…")
+
+    def action_volume(self, step: float):
+        if self.listener is not None:
+            self.listener.set_volume(self.listener.volume + step)
+            self.notify(f"Volume {self.listener.volume:.0%}")

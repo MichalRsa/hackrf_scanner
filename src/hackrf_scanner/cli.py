@@ -26,6 +26,7 @@ def main():
 
     # Imported here so --help works without GNU Radio.
     from hackrf_scanner.sdr.analyzer import Analyzer
+    from hackrf_scanner.sdr.listener import Listener
     from hackrf_scanner.tui import ScannerApp
 
     analyzer = Analyzer(10_000_000, 8192, a.rf_gain, a.if_gain, a.bb_gain)
@@ -37,6 +38,7 @@ def main():
             a.stop_mhz * 1e6,
             a.threshold,
             a.interval,
+            Listener(analyzer),
         ).run()
     finally:
         analyzer.stop()
