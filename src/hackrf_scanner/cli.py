@@ -1,4 +1,5 @@
 import argparse
+from hackrf_scanner.modes import MODES
 
 
 def main():
@@ -20,6 +21,9 @@ def main():
     ap.add_argument("--rf-gain", type=int, default=0, choices=[0, 14])
     ap.add_argument("--if-gain", type=int, default=24)
     ap.add_argument("--bb-gain", type=int, default=20)
+    ap.add_argument("--mode", choices=["wfm", "nfm"], default="wfm")
+    ap.add_argument("--squelch", type=float, default=-50.0)
+    ap.add_argument("--deviation", type=float, default=5000.0)
     a = ap.parse_args()
     if a.stop_mhz <= a.start_mhz:
         ap.error("stop_mhz must be greater than start_mhz")
@@ -32,13 +36,15 @@ def main():
     analyzer = Analyzer(10_000_000, 8192, a.rf_gain, a.if_gain, a.bb_gain)
     analyzer.start()
     try:
+        mode = MODES[a.mode]
         ScannerApp(
             analyzer,
             a.start_mhz * 1e6,
             a.stop_mhz * 1e6,
             a.threshold,
-            a.interval,
-            Listener(analyzer),
+            mode.interval if a.interval is None else a.interval,
+            Listener(analyzer, a.mode, a.squelch, a.deviation),
+            mode,
         ).run()
     finally:
         analyzer.stop()
